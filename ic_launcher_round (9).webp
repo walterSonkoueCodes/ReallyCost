@@ -1,0 +1,333 @@
+package net.trivialapps.reallycost.feature.home
+
+import android.app.Activity
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import net.trivialapps.reallycost.R
+import net.trivialapps.reallycost.core.ads.FreeBannerAd
+import net.trivialapps.reallycost.core.data.AppPrefs
+import net.trivialapps.reallycost.core.data.AppPrefsRepository
+import net.trivialapps.reallycost.core.data.ThemeOverride
+import net.trivialapps.reallycost.core.locale.AppLanguage
+import net.trivialapps.reallycost.core.ui.components.ToolCard
+
+private data class ToolItem(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val titleRes: Int,
+    val descRes: Int,
+    val onClick: () -> Unit
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    prefs: AppPrefsRepository,
+    onGoCredit: () -> Unit,
+    onGoSavings: () -> Unit,
+    onGoSpendings: () -> Unit,
+    onGoNet: () -> Unit,
+    onGoSettings: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val scope = rememberCoroutineScope()
+    val prefsState by prefs.prefsFlow.collectAsState(initial = AppPrefs())
+    val cs = MaterialTheme.colorScheme
+    val chipBorder = BorderStroke(1.dp, cs.outline.copy(alpha = 0.7f))
+    val cardBorder = BorderStroke(1.dp, cs.outline.copy(alpha = 0.7f))
+
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val systemDarkTheme = isSystemInDarkTheme()
+    val isDarkMode = when (prefsState.themeOverride) {
+        ThemeOverride.DARK -> true
+        ThemeOverride.LIGHT -> false
+        null -> systemDarkTheme
+    }
+
+    val tools = listOf(
+        ToolItem(Icons.Outlined.AccountBalance, R.string.card_credit, R.string.card_credit_desc, onGoCredit),
+        ToolItem(Icons.Outlined.Savings, R.string.card_savings, R.string.card_savings_desc, onGoSavings),
+        ToolItem(Icons.Outlined.ReceiptLong, R.string.card_spendings, R.string.card_spendings_desc, onGoSpendings),
+        ToolItem(Icons.Outlined.Payments, R.string.card_net, R.string.card_net_desc, onGoNet)
+    )
+
+    fun updateTheme(isDark: Boolean) {
+        scope.launch {
+            prefs.setThemeOverride(if (isDark) ThemeOverride.DARK else ThemeOverride.LIGHT)
+        }
+    }
+
+    fun updateLanguage(language: AppLanguage) {
+        scope.launch {
+            prefs.setAppLanguage(language)
+            activity?.recreate()
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                navigationIcon = {
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.Menu,
+                                contentDescription = stringResource(R.string.a11y_open_menu)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            Text(
+                                text = stringResource(R.string.menu_appearance),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_dark_mode)) },
+                                onClick = { updateTheme(!isDarkMode) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DarkMode,
+                                        contentDescription = null
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (isDarkMode) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null
+                                        )
+                                    }
+                                }
+                            )
+
+                            HorizontalDivider()
+
+                            Text(
+                                text = stringResource(R.string.menu_language),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+
+                            LanguageMenuItem(
+                                label = stringResource(R.string.language_system),
+                                selected = prefsState.language == AppLanguage.SYSTEM,
+                                onClick = {
+                                    menuExpanded = false
+                                    updateLanguage(AppLanguage.SYSTEM)
+                                }
+                            )
+                            LanguageMenuItem(
+                                label = stringResource(R.string.language_en),
+                                selected = prefsState.language == AppLanguage.ENGLISH,
+                                onClick = {
+                                    menuExpanded = false
+                                    updateLanguage(AppLanguage.ENGLISH)
+                                }
+                            )
+                            LanguageMenuItem(
+                                label = stringResource(R.string.language_fr),
+                                selected = prefsState.language == AppLanguage.FRENCH,
+                                onClick = {
+                                    menuExpanded = false
+                                    updateLanguage(AppLanguage.FRENCH)
+                                }
+                            )
+                            LanguageMenuItem(
+                                label = stringResource(R.string.language_de),
+                                selected = prefsState.language == AppLanguage.GERMAN,
+                                onClick = {
+                                    menuExpanded = false
+                                    updateLanguage(AppLanguage.GERMAN)
+                                }
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onGoSettings) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = stringResource(R.string.a11y_open_settings)
+                        )
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp)
+        ) {
+            Spacer(Modifier.height(8.dp))
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                border = cardBorder,
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_headline),
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+
+                    Text(
+                        text = stringResource(R.string.home_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant
+                    )
+
+                    androidx.compose.foundation.layout.Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AssistChip(
+                            onClick = onGoSettings,
+                            label = {
+                                Text(
+                                    text = stringResource(
+                                        if (prefsState.isPremium) {
+                                            R.string.home_chip_premium
+                                        } else {
+                                            R.string.home_chip_free
+                                        }
+                                    )
+                                )
+                            },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = if (prefsState.isPremium) {
+                                    cs.secondary.copy(alpha = 0.18f)
+                                } else {
+                                    cs.surfaceVariant
+                                },
+                                labelColor = if (prefsState.isPremium) cs.onBackground else cs.onSurface
+                            ),
+                            border = chipBorder
+                        )
+
+                        AssistChip(
+                            onClick = {},
+                            label = { Text(stringResource(R.string.home_chip_calcs, prefsState.calcCount)) },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = cs.surfaceVariant,
+                                labelColor = cs.onSurface
+                            ),
+                            border = chipBorder
+                        )
+                    }
+
+                    if (!prefsState.isPremium) {
+                        FreeBannerAd(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(tools) { item ->
+                    ToolCard(
+                        icon = item.icon,
+                        title = stringResource(item.titleRes),
+                        description = stringResource(item.descRes),
+                        onClick = item.onClick,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LanguageMenuItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        onClick = onClick,
+        trailingIcon = {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null
+                )
+            }
+        }
+    )
+}

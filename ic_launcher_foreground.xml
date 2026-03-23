@@ -1,0 +1,54 @@
+package net.trivialapps.reallycost.core.premium
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import net.trivialapps.reallycost.R
+
+@Composable
+fun PremiumGateDialog(
+    featureName: String? = null,
+    onDismiss: () -> Unit,
+    onOpenPremium: () -> Unit
+) {
+    val body = if (featureName.isNullOrBlank()) {
+        stringResource(R.string.premium_required_body)
+    } else {
+        stringResource(R.string.premium_required_body_feature, featureName)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = { Text(stringResource(R.string.premium_required_title)) },
+        text = { Text(body) },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onOpenPremium()
+                }
+            ) {
+                Text(stringResource(R.string.premium_unlock))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.premium_later))
+            }
+        }
+    )
+}

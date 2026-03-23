@@ -1,0 +1,37 @@
+package net.trivialapps.reallycost
+
+import android.app.Application
+import net.trivialapps.reallycost.core.ads.AdMobController
+import net.trivialapps.reallycost.core.ads.AdsPolicy
+import net.trivialapps.reallycost.core.data.AppPrefsRepository
+import net.trivialapps.reallycost.core.premium.PremiumManager
+
+class ReallyCostApplication : Application() {
+
+    lateinit var prefs: AppPrefsRepository
+        private set
+
+    lateinit var adsPolicy: AdsPolicy
+        private set
+
+    lateinit var premium: PremiumManager
+        private set
+
+    lateinit var adMob: AdMobController
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+
+        prefs = AppPrefsRepository(this)
+        adsPolicy = AdsPolicy()
+
+        adMob = AdMobController(this)
+
+        premium = PremiumManager(
+            appContext = this,
+            prefs = prefs,
+            productId = PremiumManager.PRODUCT_PREMIUM_UNLOCK_249
+        )
+    }
+}

@@ -1,0 +1,68 @@
+package net.trivialapps.reallycost.feature.spendings
+
+enum class BudgetHealth {
+    HEALTHY,
+    TIGHT,
+    OVERSPENT
+}
+
+data class SpendingsResult(
+    val income: Double,
+    val rent: Double,
+    val transport: Double,
+    val groceries: Double,
+    val subscriptions: Double,
+    val other: Double,
+    val totalSpendings: Double,
+    val fixedCosts: Double,
+    val remaining: Double,
+    val spendingRatio: Double,
+    val fixedCostsRatio: Double,
+    val budgetHealth: BudgetHealth
+)
+
+fun computeSpendings(
+    income: Double,
+    rent: Double,
+    transport: Double,
+    groceries: Double,
+    subscriptions: Double,
+    other: Double
+): SpendingsResult {
+    val totalSpendings = rent + transport + groceries + subscriptions + other
+    val fixedCosts = rent + transport + subscriptions
+    val remaining = income - totalSpendings
+
+    val spendingRatio = if (income > 0.0) {
+        (totalSpendings / income).coerceAtLeast(0.0)
+    } else {
+        0.0
+    }
+
+    val fixedCostsRatio = if (income > 0.0) {
+        (fixedCosts / income).coerceAtLeast(0.0)
+    } else {
+        0.0
+    }
+
+    val budgetHealth = when {
+        remaining < 0.0 -> BudgetHealth.OVERSPENT
+        remaining < income * 0.20 -> BudgetHealth.TIGHT
+        else -> BudgetHealth.HEALTHY
+    }
+
+    return SpendingsResult(
+        income = income,
+        rent = rent,
+        transport = transport,
+        groceries = groceries,
+        subscriptions = subscriptions,
+        other = other,
+        totalSpendings = totalSpendings,
+        fixedCosts = fixedCosts,
+        remaining = remaining,
+        spendingRatio = spendingRatio,
+        fixedCostsRatio = fixedCostsRatio,
+        budgetHealth = budgetHealth
+    )
+}

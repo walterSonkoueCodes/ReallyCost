@@ -1,0 +1,119 @@
+package net.trivialapps.reallycost.feature.savings
+
+import kotlin.math.abs
+import kotlin.math.pow
+
+private const val MONTHS_PER_YEAR = 12.0
+private const val EPSILON = 1e-9
+
+data class SavingsProjectionResult(
+    val initialAmount: Double,
+    val monthlyContribution: Double,
+    val annualRatePercent: Double,
+    val months: Int,
+    val finalAmount: Double,
+    val totalContributed: Double,
+    val interestEarned: Double
+)
+
+data class SavingsGoalResult(
+    val targetAmount: Double,
+    val initialAmount: Double,
+    val annualRatePercent: Double,
+    val months: Int,
+    val requiredMonthlyContribution: Double,
+    val projectedFinalAmount: Double,
+    val totalContributed: Double,
+    val interestEarned: Double,
+    val targetAlreadyCoveredByInitialGrowth: Boolean
+)
+
+fun computeSavingsProjection(
+    initialAmount: Double,
+    monthlyContribution: Double,
+    annualRatePercent: Double,
+    months: Int
+): SavingsProjectionResult {
+    val monthlyRate = annualRatePercent / 100.0 / MONTHS_PER_YEAR
+    val finalAmount = futureValue(
+        initialAmount = initialAmount,
+        monthlyContribution = monthlyContribution,
+        monthlyRate = monthlyRate,
+        months = months
+    )
+    val totalContributed = initialAmount + (monthlyContribution * months)
+
+    return SavingsProjectionResult(
+        initialAmount = initialAmount,
+        monthlyContribution = monthlyContribution,
+        annualRatePercent = annualRatePercent,
+        months = months,
+        finalAmount = finalAmount,
+        totalContributed = totalContributed,
+        interestEarned = finalAmount - totalContributed
+    )
+}
+
+fun computeSavingsGoal(
+    targetAmount: Double,
+    initialAmount: Double,
+    annualRatePercent: Double,
+    months: Int
+): SavingsGoalResult {
+    val monthlyRate = annualRatePercent / 100.0 / MONTHS_PER_YEAR
+    val growthFromInitialOnly = futureValue(
+        initialAmount = initialAmount,
+        monthlyContribution = 0.0,
+        monthlyRate = monthlyRate,
+        months = months
+    )
+
+    val requiredMonthlyContribution = when {
+        targetAmount <= growthFromInitialOnly + EPSILON -> 0.0
+        abs(monthlyRate) < EPSILON -> ((targetAmount - initialAmount) / months).coerceAtLeast(0.0)
+        else -> {
+            val factor = growthFactor(monthlyRate, months)
+            val annuityFactor = (factor - 1.0) / monthlyRate
+            ((targetAmount - (initialAmount * factor)) / annuityFactor).coerceAtLeast(0.0)
+        }
+    }
+
+    val projectedFinalAmount = futureValue(
+        initialAmount = initialAmount,
+        monthlyContribution = requiredMonthlyContribution,
+        monthlyRate = monthlyRate,
+        months = months
+    )
+    val totalContributed = initialAmount + (requiredMonthlyContribution * months)
+
+    return SavingsGoalResult(
+        targetAmount = targetAmount,
+        initialAmount = initialAmount,
+        annualRatePercent = annualRatePercent,
+        months = months,
+        requiredMonthlyContribution = requiredMonthlyContribution,
+        projectedFinalAmount = projectedFinalAmount,
+        totalContributed = totalContributed,
+        interestEarned = projectedFinalAmount - totalContributed,
+        targetAlreadyCoveredByInitialGrowth = requiredMonthlyContribution <= EPSILON
+    )
+}
+
+private fun futureValue(
+    initialAmount: Double,
+    monthlyContribution: Double,
+    monthlyRate: Double,
+    months: Int
+): Double {
+    if (abs(monthlyRate) < EPSILON) {
+        return initialAmount + (monthlyContribution * months)
+    }
+
+    val factor = growthFactor(monthlyRate, months)
+    val contributionsGrowth = monthlyContribution * ((factor - 1.0) / monthlyRate)
+    return (initialAmount * factor) + contributionsGrowth
+}
+
+private fun growthFactor(monthlyRate: Double, months: Int): Double {
+    return (1.0 + monthlyRate).pow(months.toDouble())
+}

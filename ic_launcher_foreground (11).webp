@@ -1,0 +1,161 @@
+package net.trivialapps.reallycost.feature.net
+
+enum class NetCountry {
+    GERMANY,
+    FRANCE,
+    BELGIUM
+}
+
+enum class GrossPeriod {
+    MONTHLY,
+    YEARLY
+}
+
+enum class GermanTaxClass {
+    I,
+    III,
+    V,
+    VI
+}
+
+data class NetSalaryResult(
+    val country: NetCountry,
+    val grossPeriod: GrossPeriod,
+    val grossInput: Double,
+    val grossAnnual: Double,
+    val grossMonthly: Double,
+    val netAnnual: Double,
+    val netMonthly: Double,
+    val deductionsAnnual: Double,
+    val deductionsMonthly: Double,
+    val deductionRatePercent: Double,
+    val netRatePercent: Double,
+    val germanTaxClass: GermanTaxClass? = null,
+    val churchTax: Boolean = false
+)
+
+fun estimateNetSalary(
+    grossInput: Double,
+    grossPeriod: GrossPeriod,
+    country: NetCountry,
+    germanTaxClass: GermanTaxClass = GermanTaxClass.I,
+    churchTax: Boolean = false
+): NetSalaryResult {
+    val grossAnnual = when (grossPeriod) {
+        GrossPeriod.MONTHLY -> grossInput * 12.0
+        GrossPeriod.YEARLY -> grossInput
+    }
+
+    val deductionRate = approximateDeductionRate(
+        annualGross = grossAnnual,
+        country = country,
+        germanTaxClass = germanTaxClass,
+        churchTax = churchTax
+    ).coerceIn(0.05, 0.60)
+
+    val netAnnual = grossAnnual * (1.0 - deductionRate)
+    val deductionsAnnual = grossAnnual - netAnnual
+
+    return NetSalaryResult(
+        country = country,
+        grossPeriod = grossPeriod,
+        grossInput = grossInput,
+        grossAnnual = grossAnnual,
+        grossMonthly = grossAnnual / 12.0,
+        netAnnual = netAnnual,
+        netMonthly = netAnnual / 12.0,
+        deductionsAnnual = deductionsAnnual,
+        deductionsMonthly = deductionsAnnual / 12.0,
+        deductionRatePercent = deductionRate * 100.0,
+        netRatePercent = (1.0 - deductionRate) * 100.0,
+        germanTaxClass = if (country == NetCountry.GERMANY) germanTaxClass else null,
+        churchTax = country == NetCountry.GERMANY && churchTax
+    )
+}
+
+private fun approximateDeductionRate(
+    annualGross: Double,
+    country: NetCountry,
+    germanTaxClass: GermanTaxClass,
+    churchTax: Boolean
+): Double {
+    val gross = annualGross.coerceAtLeast(0.0)
+
+    val baseRate = when (country) {
+        NetCountry.GERMANY -> piecewiseRate(
+            gross,
+            listOf(
+                0.0 to 0.10,
+                12_000.0 to 0.15,
+                20_000.0 to 0.21,
+                30_000.0 to 0.26,
+                45_000.0 to 0.31,
+                65_000.0 to 0.35,
+                90_000.0 to 0.39,
+                140_000.0 to 0.43
+            )
+        )
+
+        NetCountry.FRANCE -> piecewiseRate(
+            gross,
+            listOf(
+                0.0 to 0.13,
+                12_000.0 to 0.17,
+                20_000.0 to 0.21,
+                30_000.0 to 0.25,
+                45_000.0 to 0.29,
+                65_000.0 to 0.33,
+                90_000.0 to 0.36,
+                140_000.0 to 0.39
+            )
+        )
+
+        NetCountry.BELGIUM -> piecewiseRate(
+            gross,
+            listOf(
+                0.0 to 0.18,
+                12_000.0 to 0.22,
+                20_000.0 to 0.28,
+                30_000.0 to 0.33,
+                45_000.0 to 0.38,
+                65_000.0 to 0.42,
+                90_000.0 to 0.45,
+                140_000.0 to 0.48
+            )
+        )
+    }
+
+    if (country != NetCountry.GERMANY) return baseRate
+
+    val classAdjustment = when (germanTaxClass) {
+        GermanTaxClass.I -> 0.00
+        GermanTaxClass.III -> -0.05
+        GermanTaxClass.V -> 0.08
+        GermanTaxClass.VI -> 0.11
+    }
+
+    val churchAdjustment = if (churchTax) 0.01 else 0.0
+
+    return baseRate + classAdjustment + churchAdjustment
+}
+
+private fun piecewiseRate(
+    value: Double,
+    points: List<Pair<Double, Double>>
+): Double {
+    if (points.isEmpty()) return 0.0
+    if (value <= points.first().first) return points.first().second
+
+    for (i in 0 until points.lastIndex) {
+        val (x1, y1) = points[i]
+        val (x2, y2) = points[i + 1]
+
+        if (value <= x2) {
+            val span = (x2 - x1).takeIf { it > 0.0 } ?: return y2
+            val t = (value - x1) / span
+            return y1 + (y2 - y1) * t
+        }
+    }
+
+    return points.last().second
+}

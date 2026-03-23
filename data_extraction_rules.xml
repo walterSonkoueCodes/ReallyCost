@@ -1,0 +1,556 @@
+package net.trivialapps.reallycost.feature.spendings
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import net.trivialapps.reallycost.R
+import net.trivialapps.reallycost.core.ads.AdsPolicy
+import net.trivialapps.reallycost.core.data.AppPrefs
+import net.trivialapps.reallycost.core.data.AppPrefsRepository
+import net.trivialapps.reallycost.core.format.formatCurrency
+import net.trivialapps.reallycost.core.format.parseDoubleFlexible
+import net.trivialapps.reallycost.core.history.SpendingsHistoryItem
+import net.trivialapps.reallycost.core.history.SpendingsHistoryStore
+import net.trivialapps.reallycost.feature.common.CalculatorScaffold
+import java.text.DateFormat
+import java.util.Date
+import kotlin.math.roundToInt
+import net.trivialapps.reallycost.feature.common.CalculatorEmptyState
+import net.trivialapps.reallycost.feature.common.CalculatorHistoryItemCard
+import net.trivialapps.reallycost.feature.common.CalculatorHistoryLimitPill
+
+@Composable
+fun SpendingsScreen(
+    prefs: AppPrefsRepository,
+    adsPolicy: AdsPolicy,
+    onBack: () -> Unit,
+    onOpenPremium: () -> Unit = {}
+) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val historyStore = remember(ctx) { SpendingsHistoryStore(ctx) }
+    val prefsState by prefs.prefsFlow.collectAsState(initial = AppPrefs())
+
+    var incomeText by rememberSaveable { mutableStateOf("") }
+    var rentText by rememberSaveable { mutableStateOf("") }
+    var transportText by rememberSaveable { mutableStateOf("") }
+    var groceriesText by rememberSaveable { mutableStateOf("") }
+    var subscriptionsText by rememberSaveable { mutableStateOf("") }
+    var otherText by rememberSaveable { mutableStateOf("") }
+
+    var result by remember { mutableStateOf<SpendingsResult?>(null) }
+    var history by remember { mutableStateOf<List<SpendingsHistoryItem>>(emptyList()) }
+    var loadingHistory by remember { mutableStateOf(true) }
+
+    fun showToast(messageRes: Int) {
+        Toast.makeText(ctx, messageRes, Toast.LENGTH_SHORT).show()
+    }
+
+    fun reloadHistory() {
+        scope.launch {
+            loadingHistory = true
+            val all = historyStore.readAllMostRecentFirst()
+            history = if (prefsState.isPremium) all else all.take(10)
+            loadingHistory = false
+        }
+    }
+
+    LaunchedEffect(prefsState.isPremium) {
+        reloadHistory()
+    }
+
+    fun parseRequiredPositive(input: String): Double? {
+        return parseDoubleFlexible(input)?.takeIf { it > 0.0 }
+    }
+
+    fun parseOptionalNonNegative(input: String): Double? {
+        if (input.isBlank()) return 0.0
+        return parseDoubleFlexible(input)?.takeIf { it >= 0.0 }
+    }
+
+    fun doCalculate() {
+        val income = parseRequiredPositive(incomeText) ?: run {
+            showToast(R.string.spendings_invalid_income)
+            return
+        }
+
+        val rent = parseOptionalNonNegative(rentText) ?: run {
+            showToast(R.string.spendings_invalid_amount)
+            return
+        }
+
+        val transport = parseOptionalNonNegative(transportText) ?: run {
+            showToast(R.string.spendings_invalid_amount)
+            return
+        }
+
+        val groceries = parseOptionalNonNegative(groceriesText) ?: run {
+            showToast(R.string.spendings_invalid_amount)
+            return
+        }
+
+        val subscriptions = parseOptionalNonNegative(subscriptionsText) ?: run {
+            showToast(R.string.spendings_invalid_amount)
+            return
+        }
+
+        val other = parseOptionalNonNegative(otherText) ?: run {
+            showToast(R.string.spendings_invalid_amount)
+            return
+        }
+
+        val computed = computeSpendings(
+            income = income,
+            rent = rent,
+            transport = transport,
+            groceries = groceries,
+            subscriptions = subscriptions,
+            other = other
+        )
+
+        result = computed
+
+        scope.launch {
+            historyStore.append(
+                SpendingsHistoryItem(
+                    timestampMs = System.currentTimeMillis(),
+                    income = computed.income,
+                    totalSpendings = computed.totalSpendings,
+                    fixedCosts = computed.fixedCosts,
+                    remaining = computed.remaining,
+                    spendingRatio = computed.spendingRatio,
+                    fixedCostsRatio = computed.fixedCostsRatio
+                )
+            )
+            reloadHistory()
+        }
+    }
+
+    CalculatorScaffold(
+        titleRes = R.string.nav_spendings,
+        prefs = prefs,
+        adsPolicy = adsPolicy,
+        onBack = onBack,
+        onCalculate = { doCalculate() }
+    ) {
+        val border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.7f))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                border = border,
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.spendings_inputs_title),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+
+                    MoneyInputField(
+                        value = incomeText,
+                        onValueChange = { incomeText = it },
+                        label = stringResource(R.string.spendings_income),
+                        placeholder = stringResource(R.string.spendings_income_hint),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MoneyInputField(
+                            value = rentText,
+                            onValueChange = { rentText = it },
+                            label = stringResource(R.string.spendings_rent),
+                            placeholder = stringResource(R.string.spendings_rent_hint),
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        MoneyInputField(
+                            value = transportText,
+                            onValueChange = { transportText = it },
+                            label = stringResource(R.string.spendings_transport),
+                            placeholder = stringResource(R.string.spendings_transport_hint),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MoneyInputField(
+                            value = groceriesText,
+                            onValueChange = { groceriesText = it },
+                            label = stringResource(R.string.spendings_groceries),
+                            placeholder = stringResource(R.string.spendings_groceries_hint),
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        MoneyInputField(
+                            value = subscriptionsText,
+                            onValueChange = { subscriptionsText = it },
+                            label = stringResource(R.string.spendings_subscriptions),
+                            placeholder = stringResource(R.string.spendings_subscriptions_hint),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    MoneyInputField(
+                        value = otherText,
+                        onValueChange = { otherText = it },
+                        label = stringResource(R.string.spendings_other),
+                        placeholder = stringResource(R.string.spendings_other_hint),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                border = border,
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.spendings_results_title),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+
+                    val current = result
+                    if (current == null) {
+                        CalculatorEmptyState(
+                            message = stringResource(R.string.spendings_results_empty)
+                        )
+                    } else {
+                        SummaryHighlight(
+                            title = stringResource(R.string.spendings_remaining),
+                            value = formatCurrency(current.remaining),
+                            isNegative = current.remaining < 0.0
+                        )
+
+                        MetricRow(
+                            label = stringResource(R.string.spendings_total),
+                            value = formatCurrency(current.totalSpendings)
+                        )
+
+                        MetricRow(
+                            label = stringResource(R.string.spendings_fixed_costs),
+                            value = formatCurrency(current.fixedCosts)
+                        )
+
+                        RatioBlock(
+                            title = stringResource(R.string.spendings_spending_ratio),
+                            value = stringResource(
+                                R.string.spendings_of_income,
+                                formatPercent(current.spendingRatio)
+                            ),
+                            progress = current.spendingRatio
+                        )
+
+                        RatioBlock(
+                            title = stringResource(R.string.spendings_fixed_ratio),
+                            value = stringResource(
+                                R.string.spendings_of_income,
+                                formatPercent(current.fixedCostsRatio)
+                            ),
+                            progress = current.fixedCostsRatio
+                        )
+
+                        BudgetHealthBlock(result = current)
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                border = border,
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.history_title),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+
+                        CalculatorHistoryLimitPill(isPremium = prefsState.isPremium)
+                    }
+
+                    if (!prefsState.isPremium) {
+                        Surface(
+                            color = cs.secondaryContainer,
+                            contentColor = cs.onSecondaryContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.premium_inline_history_body),
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+
+                                TextButton(onClick = onOpenPremium) {
+                                    Text(stringResource(R.string.premium_unlock))
+                                }
+                            }
+                        }
+                    }
+
+                    if (loadingHistory) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else if (history.isEmpty()) {
+                        CalculatorEmptyState(
+                            message = stringResource(R.string.history_empty)
+                        )
+                    } else {
+                        history.forEach { item ->
+                            CalculatorHistoryItemCard(
+                                meta = formatHistoryDate(item.timestampMs),
+                                title = stringResource(R.string.spendings_remaining),
+                                body = stringResource(
+                                    R.string.spendings_history_item,
+                                    formatCurrency(item.totalSpendings),
+                                    formatCurrency(item.remaining),
+                                    formatPercent(item.fixedCostsRatio)
+                                ),
+                                value = formatCurrency(item.remaining)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryHighlight(
+    title: String,
+    value: String,
+    isNegative: Boolean
+) {
+    val cs = MaterialTheme.colorScheme
+    val containerColor = if (isNegative) cs.errorContainer else cs.primaryContainer
+    val contentColor = if (isNegative) cs.onErrorContainer else cs.onPrimaryContainer
+
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineMedium
+            )
+        }
+    }
+}
+
+@Composable
+private fun MoneyInputField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        placeholder = { Text(placeholder) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun MetricRow(
+    label: String,
+    value: String,
+    valueColor: Color? = null
+) {
+    val resolvedColor = valueColor ?: MaterialTheme.colorScheme.onSurface
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Text(
+            text = value,
+            color = resolvedColor,
+            style = MaterialTheme.typography.titleMedium
+        )
+    }
+}
+
+@Composable
+private fun RatioBlock(
+    title: String,
+    value: String,
+    progress: Double
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+
+        LinearProgressIndicator(
+            progress = { progress.coerceIn(0.0, 1.0).toFloat() },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun BudgetHealthBlock(result: SpendingsResult) {
+    val cs = MaterialTheme.colorScheme
+
+    val statusText = when (result.budgetHealth) {
+        BudgetHealth.HEALTHY -> stringResource(R.string.spendings_health_good)
+        BudgetHealth.TIGHT -> stringResource(R.string.spendings_health_tight)
+        BudgetHealth.OVERSPENT -> stringResource(R.string.spendings_health_over)
+    }
+
+    val adviceText = when (result.budgetHealth) {
+        BudgetHealth.HEALTHY -> stringResource(R.string.spendings_advice_good)
+        BudgetHealth.TIGHT -> stringResource(R.string.spendings_advice_tight)
+        BudgetHealth.OVERSPENT -> stringResource(R.string.spendings_advice_over)
+    }
+
+    val containerColor = when (result.budgetHealth) {
+        BudgetHealth.HEALTHY -> cs.primaryContainer
+        BudgetHealth.TIGHT -> cs.secondaryContainer
+        BudgetHealth.OVERSPENT -> cs.errorContainer
+    }
+
+    val contentColor = when (result.budgetHealth) {
+        BudgetHealth.HEALTHY -> cs.onPrimaryContainer
+        BudgetHealth.TIGHT -> cs.onSecondaryContainer
+        BudgetHealth.OVERSPENT -> cs.onErrorContainer
+    }
+
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.spendings_budget_health),
+                style = MaterialTheme.typography.labelLarge
+            )
+
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.titleMedium
+            )
+
+            Text(
+                text = adviceText,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+    }
+}
+
+private fun formatPercent(value: Double): String {
+    return "${(value * 100.0).roundToInt()}%"
+}
+
+private fun formatHistoryDate(timestampMs: Long): String {
+    return DateFormat.getDateTimeInstance(
+        DateFormat.MEDIUM,
+        DateFormat.SHORT
+    ).format(Date(timestampMs))
+}

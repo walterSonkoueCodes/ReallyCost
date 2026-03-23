@@ -1,0 +1,325 @@
+package net.trivialapps.reallycost.feature.common
+
+import android.app.Activity
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.KeyboardArrowLeft
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import net.trivialapps.reallycost.R
+import net.trivialapps.reallycost.ReallyCostApplication
+import net.trivialapps.reallycost.core.ads.AdsPolicy
+import net.trivialapps.reallycost.core.ads.FreeBannerAd
+import net.trivialapps.reallycost.core.data.AppPrefs
+import net.trivialapps.reallycost.core.data.AppPrefsRepository
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CalculatorScaffold(
+    titleRes: Int,
+    prefs: AppPrefsRepository,
+    adsPolicy: AdsPolicy,
+    onBack: () -> Unit,
+    onCalculate: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val ctx = LocalContext.current
+    val activity = ctx as? Activity
+    val app = ctx.applicationContext as ReallyCostApplication
+
+    val scope = rememberCoroutineScope()
+    val prefsState by prefs.prefsFlow.collectAsState(initial = AppPrefs())
+    val cs = MaterialTheme.colorScheme
+    val chipBorder = BorderStroke(1.dp, cs.outline.copy(alpha = 0.7f))
+
+    LaunchedEffect(Unit) {
+        app.adMob.preloadInterstitial()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        stringResource(titleRes),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowLeft,
+                            contentDescription = stringResource(R.string.a11y_back)
+                        )
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            Surface(
+                tonalElevation = 2.dp,
+                color = if (prefsState.isPremium) {
+                    cs.secondaryContainer.copy(alpha = 0.92f)
+                } else {
+                    cs.surface.copy(alpha = 0.96f)
+                }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AssistChip(
+                            onClick = {},
+                            label = {
+                                Text(
+                                    text = stringResource(
+                                        if (prefsState.isPremium) {
+                                            R.string.home_chip_premium
+                                        } else {
+                                            R.string.home_chip_free
+                                        }
+                                    )
+                                )
+                            },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = if (prefsState.isPremium) {
+                                    cs.surface.copy(alpha = 0.4f)
+                                } else {
+                                    cs.surfaceVariant
+                                },
+                                labelColor = if (prefsState.isPremium) {
+                                    cs.onSecondaryContainer
+                                } else {
+                                    cs.onSurface
+                                }
+                            ),
+                            border = chipBorder
+                        )
+
+                        AssistChip(
+                            onClick = {},
+                            label = {
+                                Text(
+                                    text = stringResource(
+                                        R.string.home_chip_calcs,
+                                        prefsState.calcCount
+                                    )
+                                )
+                            },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = if (prefsState.isPremium) {
+                                    cs.surface.copy(alpha = 0.4f)
+                                } else {
+                                    cs.surfaceVariant
+                                },
+                                labelColor = if (prefsState.isPremium) {
+                                    cs.onSecondaryContainer
+                                } else {
+                                    cs.onSurface
+                                }
+                            ),
+                            border = chipBorder
+                        )
+                    }
+
+                    if (!prefsState.isPremium) {
+                        FreeBannerAd(modifier = Modifier.fillMaxWidth())
+                    }
+
+                    Button(
+                        onClick = {
+                            onCalculate()
+
+                            scope.launch {
+                                val newCount = prefs.incrementCalcCount()
+                                val now = System.currentTimeMillis()
+
+                                val shouldShow = adsPolicy.shouldShowInterstitial(
+                                    isPremium = prefsState.isPremium,
+                                    calcCount = newCount,
+                                    lastInterstitialAtMs = prefsState.lastInterstitialAtMs,
+                                    nowMs = now
+                                )
+
+                                if (shouldShow) {
+                                    prefs.markInterstitialShown(now)
+
+                                    if (activity != null) {
+                                        app.adMob.showInterstitial(activity)
+                                    } else {
+                                        app.adMob.preloadInterstitial()
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.Calculate, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.common_calculate))
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .padding(padding)
+                .padding(16.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+fun CalculatorEmptyState(
+    message: String,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = cs.surfaceVariant.copy(alpha = 0.5f),
+        contentColor = cs.onSurfaceVariant,
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Calculate,
+                contentDescription = null
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+    }
+}
+
+@Composable
+fun CalculatorHistoryLimitPill(
+    isPremium: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = if (isPremium) cs.secondaryContainer else cs.surfaceVariant
+    ) {
+        Text(
+            text = stringResource(
+                if (isPremium) R.string.history_unlimited else R.string.history_limited
+            ),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = if (isPremium) cs.onSecondaryContainer else cs.onSurface
+        )
+    }
+}
+
+@Composable
+fun CalculatorHistoryItemCard(
+    meta: String,
+    title: String,
+    body: String,
+    value: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = cs.surfaceVariant.copy(alpha = 0.45f)
+        ),
+        border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.45f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurfaceVariant
+                )
+
+                if (!value.isNullOrBlank()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = cs.secondaryContainer,
+                        contentColor = cs.onSecondaryContainer
+                    ) {
+                        Text(
+                            text = value,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall
+            )
+
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant
+            )
+        }
+    }
+}

@@ -1,0 +1,616 @@
+package net.trivialapps.reallycost.feature.credit
+
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.TableView
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import net.trivialapps.reallycost.R
+import net.trivialapps.reallycost.core.ads.AdsPolicy
+import net.trivialapps.reallycost.core.data.AppPrefs
+import net.trivialapps.reallycost.core.data.AppPrefsRepository
+import net.trivialapps.reallycost.core.export.buildCreditCsv
+import net.trivialapps.reallycost.core.export.buildCreditPdfBytes
+import net.trivialapps.reallycost.core.export.writeBytesToUri
+import net.trivialapps.reallycost.core.export.writeTextToUri
+import net.trivialapps.reallycost.core.format.formatCurrency
+import net.trivialapps.reallycost.core.format.parseDoubleFlexible
+import net.trivialapps.reallycost.core.format.parseIntFlexible
+import net.trivialapps.reallycost.core.history.CreditHistoryItem
+import net.trivialapps.reallycost.core.history.CreditHistoryStore
+import net.trivialapps.reallycost.core.premium.PremiumGateDialog
+import net.trivialapps.reallycost.feature.common.CalculatorEmptyState
+import net.trivialapps.reallycost.feature.common.CalculatorHistoryItemCard
+import net.trivialapps.reallycost.feature.common.CalculatorHistoryLimitPill
+import net.trivialapps.reallycost.feature.common.CalculatorScaffold
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CreditScreen(
+    prefs: AppPrefsRepository,
+    adsPolicy: AdsPolicy,
+    onBack: () -> Unit,
+    onOpenPremium: () -> Unit = {}
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefsState by prefs.prefsFlow.collectAsState(initial = AppPrefs())
+    val cs = MaterialTheme.colorScheme
+
+    val historyStore = remember { CreditHistoryStore(ctx) }
+
+    val toastExportSuccess = stringResource(R.string.export_success)
+    val toastExportFailed = stringResource(R.string.export_failed)
+
+    val toastInvalidAmount = stringResource(R.string.credit_invalid_amount)
+    val toastInvalidRate = stringResource(R.string.credit_invalid_rate)
+    val toastInvalidDuration = stringResource(R.string.credit_invalid_duration)
+
+    val pdfTitle = stringResource(R.string.credit_export_pdf_title)
+    val monthsLabel = stringResource(R.string.unit_months_short)
+    val featureAmortization = stringResource(R.string.credit_view_amortization)
+    val featureCsv = stringResource(R.string.export_csv)
+    val featurePdf = stringResource(R.string.export_pdf)
+
+    var amountText by remember { mutableStateOf("") }
+    var rateText by remember { mutableStateOf("") }
+    var durationText by remember { mutableStateOf("") }
+    var insuranceText by remember { mutableStateOf("") }
+    var feesText by remember { mutableStateOf("") }
+
+    var durationUnit by remember { mutableStateOf(DurationUnit.YEARS) }
+
+    var result by remember { mutableStateOf<CreditResult?>(null) }
+    var schedule by remember { mutableStateOf<List<AmortizationRow>>(emptyList()) }
+
+    var history by remember { mutableStateOf<List<CreditHistoryItem>>(emptyList()) }
+    var loadingHistory by remember { mutableStateOf(false) }
+
+    var showPremiumFeature by remember { mutableStateOf<String?>(null) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var pendingExport by remember { mutableStateOf<ExportType?>(null) }
+
+    val csvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val currentResult = result
+        val rows = schedule
+        val type = pendingExport
+        pendingExport = null
+
+        if (uri == null || currentResult == null || type != ExportType.CSV) {
+            return@rememberLauncherForActivityResult
+        }
+
+        scope.launch {
+            runCatching {
+                val csv = buildCreditCsv(Locale.getDefault(), currentResult, rows)
+                writeTextToUri(ctx, uri, csv)
+                Toast.makeText(ctx, toastExportSuccess, Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(ctx, toastExportFailed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val pdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val currentResult = result
+        val rows = schedule
+        val type = pendingExport
+        pendingExport = null
+
+        if (uri == null || currentResult == null || type != ExportType.PDF) {
+            return@rememberLauncherForActivityResult
+        }
+
+        scope.launch {
+            runCatching {
+                val bytes = buildCreditPdfBytes(
+                    title = pdfTitle,
+                    result = currentResult,
+                    rows = rows
+                )
+                writeBytesToUri(ctx, uri, bytes)
+                Toast.makeText(ctx, toastExportSuccess, Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(ctx, toastExportFailed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun reloadHistory() {
+        scope.launch {
+            loadingHistory = true
+            val all = historyStore.readAllMostRecentFirst()
+            history = if (prefsState.isPremium) all else all.take(10)
+            loadingHistory = false
+        }
+    }
+
+    LaunchedEffect(prefsState.isPremium) {
+        reloadHistory()
+    }
+
+    fun doCalculate() {
+        val principal = parseDoubleFlexible(amountText)?.takeIf { it > 0 } ?: run {
+            Toast.makeText(ctx, toastInvalidAmount, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val rate = parseDoubleFlexible(rateText)?.takeIf { it >= 0 } ?: run {
+            Toast.makeText(ctx, toastInvalidRate, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val durationInput = parseIntFlexible(durationText)?.takeIf { it > 0 } ?: run {
+            Toast.makeText(ctx, toastInvalidDuration, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val months = if (durationUnit == DurationUnit.YEARS) durationInput * 12 else durationInput
+        val insurance = parseDoubleFlexible(insuranceText)?.takeIf { it >= 0 } ?: 0.0
+        val fees = parseDoubleFlexible(feesText)?.takeIf { it >= 0 } ?: 0.0
+
+        val computed = computeCredit(
+            principal = principal,
+            annualRatePercent = rate,
+            months = months,
+            insuranceMonthly = insurance,
+            feesOneTime = fees
+        )
+
+        result = computed
+        schedule = buildAmortizationSchedule(computed)
+
+        scope.launch {
+            historyStore.append(
+                CreditHistoryItem(
+                    timestampMs = System.currentTimeMillis(),
+                    principal = computed.principal,
+                    annualRatePercent = computed.annualRatePercent,
+                    months = computed.months,
+                    insuranceMonthly = computed.insuranceMonthly,
+                    feesOneTime = computed.feesOneTime,
+                    monthlyTotalPayment = computed.monthlyTotalPayment,
+                    totalCost = computed.totalCost
+                )
+            )
+            reloadHistory()
+        }
+    }
+
+    CalculatorScaffold(
+        titleRes = R.string.nav_credit,
+        prefs = prefs,
+        adsPolicy = adsPolicy,
+        onBack = onBack,
+        onCalculate = { doCalculate() }
+    ) {
+        val border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.7f))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = cs.surface),
+                    border = border,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.credit_inputs_title),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+
+                        OutlinedTextField(
+                            value = amountText,
+                            onValueChange = { amountText = it },
+                            label = { Text(stringResource(R.string.credit_amount)) },
+                            placeholder = { Text(stringResource(R.string.credit_amount_hint)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = rateText,
+                            onValueChange = { rateText = it },
+                            label = { Text(stringResource(R.string.credit_rate)) },
+                            placeholder = { Text(stringResource(R.string.credit_rate_hint)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = durationText,
+                                onValueChange = { durationText = it },
+                                label = { Text(stringResource(R.string.credit_duration)) },
+                                placeholder = { Text(stringResource(R.string.credit_duration_hint)) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.credit_duration_unit),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = durationUnit == DurationUnit.YEARS,
+                                        onClick = { durationUnit = DurationUnit.YEARS },
+                                        label = { Text(stringResource(R.string.unit_years)) }
+                                    )
+                                    FilterChip(
+                                        selected = durationUnit == DurationUnit.MONTHS,
+                                        onClick = { durationUnit = DurationUnit.MONTHS },
+                                        label = { Text(stringResource(R.string.unit_months)) }
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = insuranceText,
+                            onValueChange = { insuranceText = it },
+                            label = { Text(stringResource(R.string.credit_insurance_monthly)) },
+                            placeholder = { Text(stringResource(R.string.credit_optional)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = feesText,
+                            onValueChange = { feesText = it },
+                            label = { Text(stringResource(R.string.credit_fees_onetime)) },
+                            placeholder = { Text(stringResource(R.string.credit_optional)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = cs.surface),
+                    border = border,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.credit_results_title),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+
+                        val current = result
+                        if (current == null) {
+                            CalculatorEmptyState(
+                                message = stringResource(R.string.credit_results_empty)
+                            )
+                        } else {
+                            Surface(
+                                color = cs.primaryContainer,
+                                contentColor = cs.onPrimaryContainer,
+                                shape = MaterialTheme.shapes.large,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.credit_monthly_payment),
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    Text(
+                                        text = formatCurrency(current.monthlyTotalPayment),
+                                        style = MaterialTheme.typography.headlineMedium
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SummaryMetricCard(
+                                    title = stringResource(R.string.credit_total_cost),
+                                    value = formatCurrency(current.totalCost),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SummaryMetricCard(
+                                    title = stringResource(R.string.credit_total_interest),
+                                    value = formatCurrency(current.totalInterest),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (!prefsState.isPremium) {
+                                            showPremiumFeature = featureAmortization
+                                        } else {
+                                            showScheduleDialog = true
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Outlined.TableView, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.credit_view_amortization))
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        if (!prefsState.isPremium) {
+                                            showPremiumFeature = featureCsv
+                                        } else {
+                                            pendingExport = ExportType.CSV
+                                            csvLauncher.launch("reallycost_credit_amortization.csv")
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Outlined.FileDownload, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.export_csv))
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    if (!prefsState.isPremium) {
+                                        showPremiumFeature = featurePdf
+                                    } else {
+                                        pendingExport = ExportType.PDF
+                                        pdfLauncher.launch("reallycost_credit_amortization.pdf")
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Outlined.PictureAsPdf, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(stringResource(R.string.export_pdf))
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = cs.surface),
+                    border = border,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = stringResource(R.string.history_title),
+                                style = MaterialTheme.typography.titleLarge
+                            )
+
+                            CalculatorHistoryLimitPill(isPremium = prefsState.isPremium)
+                        }
+
+                        if (!prefsState.isPremium) {
+                            Surface(
+                                color = cs.secondaryContainer,
+                                contentColor = cs.onSecondaryContainer,
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.premium_inline_history_body),
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+
+                                    TextButton(onClick = onOpenPremium) {
+                                        Text(stringResource(R.string.premium_unlock))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (loadingHistory) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        } else if (history.isEmpty()) {
+                            CalculatorEmptyState(
+                                message = stringResource(R.string.history_empty)
+                            )
+                        } else {
+                            val shown = history.take(if (prefsState.isPremium) 50 else 10)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                shown.forEach { item ->
+                                    CalculatorHistoryItemCard(
+                                        meta = formatHistoryDate(item.timestampMs),
+                                        title = stringResource(R.string.credit_monthly_payment),
+                                        body = stringResource(
+                                            R.string.history_credit_item,
+                                            formatCurrency(item.principal),
+                                            item.annualRatePercent.toString(),
+                                            item.months,
+                                            monthsLabel,
+                                            formatCurrency(item.monthlyTotalPayment)
+                                        ),
+                                        value = formatCurrency(item.monthlyTotalPayment)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        showPremiumFeature?.let { featureName ->
+            PremiumGateDialog(
+                featureName = featureName,
+                onDismiss = { showPremiumFeature = null },
+                onOpenPremium = {
+                    showPremiumFeature = null
+                    onOpenPremium()
+                }
+            )
+        }
+
+        if (showScheduleDialog) {
+            val rows = schedule
+            AlertDialog(
+                onDismissRequest = { showScheduleDialog = false },
+                title = { Text(stringResource(R.string.credit_amortization_title)) },
+                text = {
+                    Box(Modifier.heightIn(max = 380.dp)) {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(rows) { row ->
+                                Text(
+                                    text = stringResource(
+                                        R.string.credit_amortization_line,
+                                        row.monthIndex,
+                                        formatCurrency(row.basePayment + row.insurance),
+                                        formatCurrency(row.interest),
+                                        formatCurrency(row.remaining)
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showScheduleDialog = false }) {
+                        Text(stringResource(R.string.close))
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SummaryMetricCard(
+    title: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+
+    Surface(
+        modifier = modifier,
+        color = cs.surfaceVariant.copy(alpha = 0.7f),
+        contentColor = cs.onSurface,
+        shape = MaterialTheme.shapes.large
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = cs.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge
+            )
+        }
+    }
+}
+
+private fun formatHistoryDate(timestampMs: Long): String {
+    return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        .format(Date(timestampMs))
+}
+
+private enum class DurationUnit { YEARS, MONTHS }
+private enum class ExportType { CSV, PDF }

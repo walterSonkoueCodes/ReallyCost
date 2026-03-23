@@ -1,0 +1,569 @@
+package net.trivialapps.reallycost.feature.net
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import net.trivialapps.reallycost.R
+import net.trivialapps.reallycost.core.ads.AdsPolicy
+import net.trivialapps.reallycost.core.data.AppPrefs
+import net.trivialapps.reallycost.core.data.AppPrefsRepository
+import net.trivialapps.reallycost.core.format.formatCurrency
+import net.trivialapps.reallycost.core.format.parseDoubleFlexible
+import net.trivialapps.reallycost.core.history.NetHistoryItem
+import net.trivialapps.reallycost.core.history.NetHistoryStore
+import net.trivialapps.reallycost.feature.common.CalculatorScaffold
+import java.text.DateFormat
+import java.util.Date
+import kotlin.math.round
+import net.trivialapps.reallycost.feature.common.CalculatorEmptyState
+import net.trivialapps.reallycost.feature.common.CalculatorHistoryItemCard
+import net.trivialapps.reallycost.feature.common.CalculatorHistoryLimitPill
+
+@Composable
+fun NetScreen(
+    prefs: AppPrefsRepository,
+    adsPolicy: AdsPolicy,
+    onBack: () -> Unit,
+    onOpenPremium: () -> Unit = {}
+) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val historyStore = remember(ctx) { NetHistoryStore(ctx) }
+    val prefsState by prefs.prefsFlow.collectAsState(initial = AppPrefs())
+
+    var grossText by rememberSaveable { mutableStateOf("") }
+    var grossPeriod by rememberSaveable { mutableStateOf(GrossPeriod.MONTHLY.name) }
+    var country by rememberSaveable { mutableStateOf(NetCountry.GERMANY.name) }
+    var germanTaxClass by rememberSaveable { mutableStateOf(GermanTaxClass.I.name) }
+    var churchTax by rememberSaveable { mutableStateOf(false) }
+
+    var result by remember { mutableStateOf<NetSalaryResult?>(null) }
+    var history by remember { mutableStateOf<List<NetHistoryItem>>(emptyList()) }
+    var loadingHistory by remember { mutableStateOf(true) }
+
+    val invalidGrossMessage = stringResource(R.string.net_invalid_gross)
+
+    fun reloadHistory() {
+        scope.launch {
+            loadingHistory = true
+            val all = historyStore.readAllMostRecentFirst()
+            history = if (prefsState.isPremium) all else all.take(10)
+            loadingHistory = false
+        }
+    }
+
+    LaunchedEffect(prefsState.isPremium) {
+        reloadHistory()
+    }
+
+    fun doCalculate() {
+        val gross = parseDoubleFlexible(grossText)?.takeIf { it > 0.0 } ?: run {
+            Toast.makeText(ctx, invalidGrossMessage, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val selectedCountry = NetCountry.valueOf(country)
+        val selectedPeriod = GrossPeriod.valueOf(grossPeriod)
+        val selectedTaxClass = GermanTaxClass.valueOf(germanTaxClass)
+
+        val computed = estimateNetSalary(
+            grossInput = gross,
+            grossPeriod = selectedPeriod,
+            country = selectedCountry,
+            germanTaxClass = selectedTaxClass,
+            churchTax = churchTax
+        )
+
+        result = computed
+
+        scope.launch {
+            historyStore.append(
+                NetHistoryItem(
+                    timestampMs = System.currentTimeMillis(),
+                    countryCode = when (computed.country) {
+                        NetCountry.GERMANY -> "DE"
+                        NetCountry.FRANCE -> "FR"
+                        NetCountry.BELGIUM -> "BE"
+                    },
+                    grossAnnual = computed.grossAnnual,
+                    netAnnual = computed.netAnnual,
+                    deductionRatePercent = computed.deductionRatePercent,
+                    taxClassCode = computed.germanTaxClass?.name ?: "",
+                    churchTax = computed.churchTax
+                )
+            )
+            reloadHistory()
+        }
+    }
+
+    CalculatorScaffold(
+        titleRes = R.string.nav_net,
+        prefs = prefs,
+        adsPolicy = adsPolicy,
+        onBack = onBack,
+        onCalculate = { doCalculate() }
+    ) {
+        val border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.7f))
+        val currentCountry = NetCountry.valueOf(country)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                border = border,
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.net_inputs_title),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+
+                    OutlinedTextField(
+                        value = grossText,
+                        onValueChange = { grossText = it },
+                        label = { Text(stringResource(R.string.net_gross_income)) },
+                        placeholder = { Text(stringResource(R.string.net_gross_income_hint)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.net_period),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = grossPeriod == GrossPeriod.MONTHLY.name,
+                                onClick = { grossPeriod = GrossPeriod.MONTHLY.name },
+                                label = { Text(stringResource(R.string.net_period_monthly)) }
+                            )
+
+                            FilterChip(
+                                selected = grossPeriod == GrossPeriod.YEARLY.name,
+                                onClick = { grossPeriod = GrossPeriod.YEARLY.name },
+                                label = { Text(stringResource(R.string.net_period_yearly)) }
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.net_country),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = country == NetCountry.GERMANY.name,
+                                onClick = { country = NetCountry.GERMANY.name },
+                                label = { Text(stringResource(R.string.net_country_de)) }
+                            )
+
+                            FilterChip(
+                                selected = country == NetCountry.FRANCE.name,
+                                onClick = { country = NetCountry.FRANCE.name },
+                                label = { Text(stringResource(R.string.net_country_fr)) }
+                            )
+
+                            FilterChip(
+                                selected = country == NetCountry.BELGIUM.name,
+                                onClick = { country = NetCountry.BELGIUM.name },
+                                label = { Text(stringResource(R.string.net_country_be)) }
+                            )
+                        }
+                    }
+
+                    if (currentCountry == NetCountry.GERMANY) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = stringResource(R.string.net_tax_class),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = germanTaxClass == GermanTaxClass.I.name,
+                                    onClick = { germanTaxClass = GermanTaxClass.I.name },
+                                    label = { Text(stringResource(R.string.net_tax_class_i)) }
+                                )
+
+                                FilterChip(
+                                    selected = germanTaxClass == GermanTaxClass.III.name,
+                                    onClick = { germanTaxClass = GermanTaxClass.III.name },
+                                    label = { Text(stringResource(R.string.net_tax_class_iii)) }
+                                )
+
+                                FilterChip(
+                                    selected = germanTaxClass == GermanTaxClass.V.name,
+                                    onClick = { germanTaxClass = GermanTaxClass.V.name },
+                                    label = { Text(stringResource(R.string.net_tax_class_v)) }
+                                )
+
+                                FilterChip(
+                                    selected = germanTaxClass == GermanTaxClass.VI.name,
+                                    onClick = { germanTaxClass = GermanTaxClass.VI.name },
+                                    label = { Text(stringResource(R.string.net_tax_class_vi)) }
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.net_church_tax),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Switch(
+                                    checked = churchTax,
+                                    onCheckedChange = { churchTax = it }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                border = border,
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.net_results_title),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+
+                    val current = result
+                    if (current == null) {
+                        CalculatorEmptyState(
+                            message = stringResource(R.string.net_results_empty)
+                        )
+                    } else {
+                        Surface(
+                            color = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer,
+                            shape = MaterialTheme.shapes.large,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.net_monthly_net),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Text(
+                                    text = formatCurrency(current.netMonthly),
+                                    style = MaterialTheme.typography.headlineMedium
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.net_summary_keep_each_month,
+                                        formatCurrency(current.netMonthly),
+                                        formatPercentLabel(current.netRatePercent)
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SummaryMetricCard(
+                                title = stringResource(R.string.net_annual_net),
+                                value = formatCurrency(current.netAnnual),
+                                modifier = Modifier.weight(1f)
+                            )
+                            SummaryMetricCard(
+                                title = stringResource(R.string.net_monthly_deductions),
+                                value = formatCurrency(current.deductionsMonthly),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        MetricRow(
+                            label = stringResource(R.string.net_gross_monthly),
+                            value = formatCurrency(current.grossMonthly)
+                        )
+                        MetricRow(
+                            label = stringResource(R.string.net_gross_annual),
+                            value = formatCurrency(current.grossAnnual)
+                        )
+                        MetricRow(
+                            label = stringResource(R.string.net_annual_deductions),
+                            value = formatCurrency(current.deductionsAnnual)
+                        )
+
+                        RatioBlock(
+                            title = stringResource(R.string.net_take_home_rate),
+                            value = formatPercentLabel(current.netRatePercent),
+                            progress = (current.netRatePercent / 100.0).coerceIn(0.0, 1.0)
+                        )
+
+                        RatioBlock(
+                            title = stringResource(R.string.net_deduction_rate),
+                            value = formatPercentLabel(current.deductionRatePercent),
+                            progress = (current.deductionRatePercent / 100.0).coerceIn(0.0, 1.0)
+                        )
+
+                        Surface(
+                            color = cs.secondaryContainer,
+                            contentColor = cs.onSecondaryContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.net_disclaimer_title),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Text(
+                                    text = stringResource(R.string.net_disclaimer_body),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                border = border,
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.history_title),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+
+                        CalculatorHistoryLimitPill(isPremium = prefsState.isPremium)
+                    }
+
+                    if (!prefsState.isPremium) {
+                        Surface(
+                            color = cs.secondaryContainer,
+                            contentColor = cs.onSecondaryContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.premium_inline_history_body),
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+
+                                TextButton(onClick = onOpenPremium) {
+                                    Text(stringResource(R.string.net_history_unlock))
+                                }
+                            }
+                        }
+                    }
+
+                    if (loadingHistory) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else if (history.isEmpty()) {
+                        CalculatorEmptyState(
+                            message = stringResource(R.string.history_empty)
+                        )
+                    } else {
+                        history.forEach { item ->
+                            val contextLabel = buildString {
+                                append(item.countryCode)
+                                if (item.taxClassCode.isNotBlank()) {
+                                    append(" ")
+                                    append(item.taxClassCode)
+                                }
+                                if (item.churchTax) {
+                                    append(" + ")
+                                    append(ctx.getString(R.string.net_church_short))
+                                }
+                            }
+
+                            CalculatorHistoryItemCard(
+                                meta = formatHistoryDate(item.timestampMs),
+                                title = contextLabel,
+                                body = stringResource(
+                                    R.string.net_history_item,
+                                    contextLabel,
+                                    formatCurrency(item.grossAnnual),
+                                    formatCurrency(item.netAnnual),
+                                    formatPercentLabel(item.deductionRatePercent)
+                                ),
+                                value = formatCurrency(item.netAnnual)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricRow(
+    label: String,
+    value: String,
+    valueColor: Color? = null
+) {
+    val resolvedColor = valueColor ?: MaterialTheme.colorScheme.onSurface
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Text(
+            text = value,
+            color = resolvedColor,
+            style = MaterialTheme.typography.titleMedium
+        )
+    }
+}
+
+@Composable
+private fun RatioBlock(
+    title: String,
+    value: String,
+    progress: Double
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+
+        LinearProgressIndicator(
+            progress = { progress.coerceIn(0.0, 1.0).toFloat() },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun SummaryMetricCard(
+    title: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+
+    Surface(
+        modifier = modifier,
+        color = cs.surfaceVariant.copy(alpha = 0.7f),
+        contentColor = cs.onSurface,
+        shape = MaterialTheme.shapes.large
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = cs.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge
+            )
+        }
+    }
+}
+
+private fun formatPercentLabel(value: Double): String {
+    val rounded = round(value * 10.0) / 10.0
+    return "$rounded%"
+}
+
+private fun formatHistoryDate(timestampMs: Long): String {
+    return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        .format(Date(timestampMs))
+}

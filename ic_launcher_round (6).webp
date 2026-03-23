@@ -1,0 +1,96 @@
+package net.trivialapps.reallycost.feature.credit
+
+import kotlin.math.pow
+import kotlin.math.round
+
+data class CreditResult(
+    val principal: Double,
+    val months: Int,
+    val annualRatePercent: Double,
+    val monthlyBasePayment: Double,     // loan only
+    val insuranceMonthly: Double,       // optional
+    val feesOneTime: Double,            // optional
+    val monthlyTotalPayment: Double,    // base + insurance
+    val totalInterest: Double,
+    val totalCost: Double
+)
+
+data class AmortizationRow(
+    val monthIndex: Int,
+    val basePayment: Double,
+    val interest: Double,
+    val principalPaid: Double,
+    val insurance: Double,
+    val remaining: Double
+)
+
+private fun r2(x: Double): Double = round(x * 100.0) / 100.0
+
+fun computeCredit(
+    principal: Double,
+    annualRatePercent: Double,
+    months: Int,
+    insuranceMonthly: Double,
+    feesOneTime: Double
+): CreditResult {
+    val r = (annualRatePercent / 100.0) / 12.0
+
+    val basePayment =
+        if (months <= 0) 0.0
+        else if (r == 0.0) principal / months.toDouble()
+        else {
+            val denom = 1.0 - (1.0 + r).pow(-months.toDouble())
+            (principal * r) / denom
+        }
+
+    val monthlyTotal = basePayment + insuranceMonthly
+    val totalInterest = (basePayment * months) - principal
+    val totalCost = (basePayment * months) + (insuranceMonthly * months) + feesOneTime
+
+    return CreditResult(
+        principal = r2(principal),
+        months = months,
+        annualRatePercent = annualRatePercent,
+        monthlyBasePayment = r2(basePayment),
+        insuranceMonthly = r2(insuranceMonthly),
+        feesOneTime = r2(feesOneTime),
+        monthlyTotalPayment = r2(monthlyTotal),
+        totalInterest = r2(totalInterest),
+        totalCost = r2(totalCost)
+    )
+}
+
+fun buildAmortizationSchedule(result: CreditResult): List<AmortizationRow> {
+    val months = result.months
+    if (months <= 0) return emptyList()
+
+    val r = (result.annualRatePercent / 100.0) / 12.0
+    var remaining = result.principal
+
+    val rows = ArrayList<AmortizationRow>(months)
+
+    for (m in 1..months) {
+        val interest = if (r == 0.0) 0.0 else remaining * r
+        var principalPaid = result.monthlyBasePayment - interest
+
+        // last row correction to avoid negative remaining due to rounding
+        if (m == months) {
+            principalPaid = remaining
+        }
+
+        val newRemaining = (remaining - principalPaid).coerceAtLeast(0.0)
+
+        rows += AmortizationRow(
+            monthIndex = m,
+            basePayment = r2(result.monthlyBasePayment),
+            interest = r2(interest),
+            principalPaid = r2(principalPaid),
+            insurance = r2(result.insuranceMonthly),
+            remaining = r2(newRemaining)
+        )
+
+        remaining = newRemaining
+    }
+
+    return rows
+}
